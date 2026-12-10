@@ -4,7 +4,7 @@
 (() => {
 'use strict';
 const { E, R, botAction, pack, FX, seatColor, esc, charById } = window.DN;
-const GEO = window.GEO, PIECES = window.PIECES;
+const GEO = window.GEO;
 const $ = (id) => document.getElementById(id);
 const won = E.won;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,11 +26,14 @@ const quadPts = (i, grow = 0) => {
     return `${(x + (dx / l) * grow).toFixed(1)},${(y + (dy / l) * grow).toFixed(1)}`;
   }).join(' ');
 };
-// 4분면: 0 뒤왼쪽 · 1 뒤오른쪽 · 2 앞왼쪽 · 3 앞오른쪽
+// 4분면: 0 뒤왼쪽 · 1 뒤오른쪽 · 2 앞왼쪽 · 3 앞오른쪽 (자리마다 자기 분면이 정해져 있어 서로 겹치지 않는다)
+// 건물이 선 칸에서는 그 칸 그림의 건물 모양을 피해 미리 계산한 자리(ART slots)에 선다.
 const QS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
-const quadPos = (i, q) => {
+const quadPos = (i, q, built = false) => {
   const t = TILES[i], [sx, sy] = QS[q];
-  const kx = sy < 0 ? 0.43 : 0.27; return [t.c[0] + sx * kx * t.u[0] + sy * 0.25 * t.v[0], t.c[1] + sx * kx * t.u[1] + sy * 0.25 * t.v[1]];
+  const a = window.ART.tiles[String(i)];
+  const [ka, kb] = built && a && a.slots ? a.slots[q] : [0.3, 0.27];
+  return [t.c[0] + sx * ka * t.u[0] + sy * kb * t.v[0], t.c[1] + sx * ka * t.u[1] + sy * kb * t.v[1]];
 };
 const HOME = [2, 3, 0, 1]; // 자리마다 늘 쓰는 분면
 
@@ -91,35 +94,45 @@ async function zoomOut() {
 }
 window.addEventListener('resize', () => camApply(0));
 
-// ---------------------------------------------------------------- 건물 조각
-/** 칸 그림 단계: 동네는 땅값 단계 그대로(0 빈 땅·1 주택·2 아파트·3 호텔·4 랜드마크=호텔+금빛), 명소는 주인이 가진 명소 수(1~3) */
+// ---------------------------------------------------------------- 칸 그림 (판 그림에서 오려 낸 그 칸의 건물 그림)
+// 주인 없는 칸: 판 바탕(base.webp)에 건물 그림이 칸 바닥에 눕듯 평면으로 찍혀 있다.
+// 땅을 사면: 같은 그림이 칸 앞쪽 바닥선을 축으로 일어서서, 판을 그린 각도 그대로의 입체 건물이 된다.
+// 판 그림과 같은 구도로 그린 단계 그림(ART.stages)이 있으면 단계마다 그 그림으로 바뀐다.
+const ART = window.ART;
+const artOf = (i) => ART.tiles[String(i)] || null;
+/** 칸 그림 단계: 동네 0 땅·1 주택·2 아파트·3 호텔·4 랜드마크, 명소는 주인이 가진 명소 수(1~3) */
 function look(s, i) {
   const o = s.owners[i];
   if (!o) return null;
   const t = pack.tiles[i];
   if (t.kind === 'spot') {
     const st = Math.min(3, E.spotCount(s, o.owner));
-    return { img: `spot${st - 1}`, owner: o.owner, rank: st - 1, lm: false, key: `s${st}-${o.owner}` };
+    return { owner: o.owner, rank: st - 1, lm: false, stage: `spot${st}`, pips: st, key: `s${st}-${o.owner}` };
   }
-  return { img: `town${Math.min(3, o.level)}`, owner: o.owner, rank: o.level, lm: o.level === 4, key: `t${o.level}-${o.owner}` };
+  return { owner: o.owner, rank: o.level, lm: o.level === 4, stage: `lv${Math.min(4, o.level)}`, pips: o.level, key: `t${o.level}-${o.owner}` };
 }
-function pieceBox(i, lk) {
-  const t = TILES[i], m = PIECES[lk.img];
-  const grow = lk.img.startsWith('spot') ? [1, 1.07, 1.14][lk.rank] : [1, 1.03, 1.07, 1.12, 1.2][lk.rank];
-  const w = (t.w * 1.62 / m.bw) * grow;
-  const h = w * m.H / m.W;
-  return { w, h, ax: m.ax * w, ay: m.ay * h, skew: t.ang };
+/** 단계 그림: 같은 구도 단계 그림이 있으면 그 그림과 자리(box), 없으면 그 칸의 원래 그림 */
+function stageOf(i, lk) {
+  const st = ART.stages && ART.stages[lk.stage];
+  const box = st && st[String(i)];
+  return box ? { src: `img/t/${lk.stage}-${i}.webp`, box } : { src: `img/t/o${i}.webp`, box: null };
+}
+const frontY = (i) => Math.max(...TILES[i].q.map((p) => p[1]));
+/** 일어서는 정도 k(0 평면 ~ 1 선 모습)를 판 기울기에 맞춘 변환으로: 바닥선은 그대로 두고 세로만 접었다 편다 */
+function standMatrix(a, k) {
+  const s = a.s + (1 - a.s) * k;
+  return `matrix(1,${((1 - s) * a.tn).toFixed(4)},0,${s.toFixed(4)},0,0)`;
 }
 function pieceHtml(i, lk) {
-  const b = pieceBox(i, lk);
-  const t = TILES[i];
-  return `<div class="shadow" style="left:${(-t.w * .78).toFixed(1)}px;top:${(-t.d * .42).toFixed(1)}px;width:${(t.w * 1.56).toFixed(1)}px;height:${(t.d * 1.2).toFixed(1)}px"></div>` +
-    (lk.lm ? `<div class="halo" style="left:${(-b.w * .7).toFixed(1)}px;top:${(-b.ay * 1.05).toFixed(1)}px;width:${(b.w * 1.4).toFixed(1)}px;height:${(b.ay * 1.25).toFixed(1)}px"></div>` : '') +
-    `<div class="sk" style="transform:skewY(${(b.skew * 180 / Math.PI).toFixed(2)}deg)"><img src="img/${lk.img}.webp" alt="" style="left:${(-b.ax).toFixed(1)}px;top:${(-b.ay).toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;transform-origin:${b.ax.toFixed(1)}px ${b.ay.toFixed(1)}px"></div>`;
+  const a = artOf(i);
+  const pips = lk.pips > 0 ? `<span class="pips" style="left:${(TILES[i].q[3][0] - a.x + 6).toFixed(1)}px;top:${(TILES[i].q[3][1] - a.y - 4).toFixed(1)}px;--c:${colorOf(lk.owner)}">${'<i></i>'.repeat(Math.min(4, lk.pips))}</span>` : '';
+  const g = stageOf(i, lk);
+  const [bx, by, bw, bh] = g.box ? [g.box[0] - a.x, g.box[1] - a.y, g.box[2], g.box[3]] : [0, 0, a.w, a.h];
+  return `<img class="st" src="${g.src}" alt="" width="${bw}" height="${bh}" style="left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;transform-origin:${(a.ox - bx).toFixed(1)}px ${(a.oy - by).toFixed(1)}px">${pips}`;
 }
 function flagHtml(i, owner) {
-  const t = TILES[i], [x, y] = t.q[2];
-  return `<div class="flag" style="left:${(x - 8).toFixed(1)}px;top:${(y - 2).toFixed(1)}px;--c:${colorOf(owner)};z-index:${Math.round(y) + 2}"><i></i><b></b></div>`;
+  const t = TILES[i], [x, y] = t.q[1];
+  return `<div class="flag" style="left:${(x - 10).toFixed(1)}px;top:${(y + 6).toFixed(1)}px;--c:${colorOf(owner)};z-index:${Math.round(frontY(i)) + 3}"><i></i><b></b></div>`;
 }
 const ents = $('ents');
 /** 화면의 건물을 판 상태에 맞춘다. how: 칸별 연출 이름 */
@@ -129,61 +142,75 @@ async function syncPieces(s, how = {}) {
     const lk = look(s, i);
     const cur = pieces.get(i);
     if (!lk && cur) { jobs.push(sinkPiece(i, cur)); pieces.delete(i); continue; }
-    if (!lk) continue;
+    if (!lk || !artOf(i)) continue;
     if (cur && cur.key === lk.key) continue;
+    const a = artOf(i);
     const el = document.createElement('div');
     el.className = 'piece' + (lk.lm ? ' lm' : '');
     el.dataset.tile = String(i);
-    el.style.left = `${TILES[i].c[0]}px`; el.style.top = `${TILES[i].c[1]}px`;
-    el.style.zIndex = String(Math.round(TILES[i].c[1]));
-    el.innerHTML = pieceHtml(i, lk) + '';
+    el.style.cssText = `left:${a.x}px;top:${a.y}px;width:${a.w}px;height:${a.h}px;z-index:${Math.round(frontY(i))}`;
+    el.innerHTML = pieceHtml(i, lk);
     const fl = document.createElement('div'); fl.innerHTML = flagHtml(i, lk.owner); const flag = fl.firstChild;
     ents.appendChild(el); ents.appendChild(flag);
     const kind = how[i] ?? (cur ? (lk.rank > cur.rank ? 'up' : lk.rank < cur.rank ? 'down' : 'swap') : 'rise');
-    const old = cur;
     pieces.set(i, { el, flag, key: lk.key, rank: lk.rank, owner: lk.owner });
-    jobs.push(animatePiece(i, el, kind, old, lk));
+    jobs.push(animatePiece(i, el, kind, cur, lk));
   }
   drawMarks(s);
   await Promise.all(jobs);
 }
+/** 일어서기 연출: 깨끗한 칸을 깔고(평면 그림 가리기), 그림이 바닥선을 축으로 일어선다 */
+function riseFrames(a) {
+  return [
+    { transform: standMatrix(a, 0), filter: 'saturate(.8) brightness(1.04)', offset: 0 },
+    { transform: standMatrix(a, 1.1), filter: 'none', offset: 0.55 },
+    { transform: standMatrix(a, 0.95), offset: 0.74 },
+    { transform: standMatrix(a, 1.02), offset: 0.88 },
+    { transform: standMatrix(a, 1), filter: 'none', offset: 1 },
+  ];
+}
+function cleanUnder(i, el) {
+  const a = artOf(i);
+  const c = document.createElement('img');
+  c.className = 'clean'; c.src = `img/t/c${i}.webp`; c.alt = ''; c.width = a.w; c.height = a.h;
+  el.prepend(c);
+  return c;
+}
 function animatePiece(i, el, kind, old, lk) {
-  const img = el.querySelector('img'), sh = el.querySelector('.shadow');
+  const a = artOf(i);
+  const img = el.querySelector('img.st');
   const fast = speed >= 4;
-  const dur = D(kind === 'rise' ? 900 : 750);
+  const dur = D(kind === 'rise' ? 950 : 750);
   const done = [];
-  if (old) {
-    const oi = old.el.querySelector('img');
-    const a = oi.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: kind === 'down' ? 'scale(.96)' : 'scale(1.06)' }], { duration: D(320), fill: 'forwards' });
-    done.push(a.finished.then(() => { old.el.remove(); old.flag.remove(); }));
-  }
+  if (old) done.push(old.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: D(260), delay: D(180), fill: 'forwards' }).finished.then(() => { old.el.remove(); old.flag.remove(); }));
   if (kind === 'rise') {
-    done.push(img.animate([
-      { transform: 'translateY(26%) scale(.55,.02)', opacity: 0 },
-      { transform: 'translateY(-7%) scale(1.04,1.12)', opacity: 1, offset: 0.55 },
-      { transform: 'translateY(1.5%) scale(1.02,.94)', offset: 0.75 },
-      { transform: 'translateY(-1%) scale(1,1.02)', offset: 0.88 },
-      { transform: 'none', opacity: 1 },
-    ], { duration: dur, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'backwards' }).finished);
-    sh.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'none' }], { duration: dur, fill: 'backwards' });
+    const c = cleanUnder(i, el);
+    c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: D(140), fill: 'backwards' });
+    done.push(img.animate(riseFrames(a), { duration: dur, easing: 'cubic-bezier(.25,.7,.3,1)', fill: 'backwards' }).finished.then(() => c.remove()));
     if (!fast) dust(i, 10, D(1000));
   } else if (kind === 'up' || kind === 'swap') {
+    const c = cleanUnder(i, el);
     done.push(img.animate([
-      { transform: 'scale(.9,.25)', opacity: 0 },
-      { transform: 'translateY(-6%) scale(1.03,1.12)', opacity: 1, offset: 0.55 },
-      { transform: 'scale(1,.95)', offset: 0.78 },
-      { transform: 'none', opacity: 1 },
-    ], { duration: dur, delay: D(120), easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'backwards' }).finished);
+      { transform: standMatrix(a, 0.72), opacity: 0.2 },
+      { transform: standMatrix(a, 1.08), opacity: 1, offset: 0.55 },
+      { transform: standMatrix(a, 0.97), offset: 0.78 },
+      { transform: standMatrix(a, 1), opacity: 1 },
+    ], { duration: dur, delay: D(120), easing: 'cubic-bezier(.25,.7,.3,1)', fill: 'backwards' }).finished.then(() => c.remove()));
     if (!fast) dust(i, 7 + lk.rank * 2, D(900));
   } else if (kind === 'down') {
-    done.push(img.animate([{ transform: 'scale(1.05,.8)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: dur, fill: 'backwards' }).finished);
+    done.push(img.animate([{ transform: standMatrix(a, 0.85), opacity: 0.3 }, { transform: standMatrix(a, 1), opacity: 1 }], { duration: dur, fill: 'backwards' }).finished);
   }
   return Promise.all(done);
 }
+/** 땅을 잃으면 그림이 다시 칸 바닥에 눕는다 */
 function sinkPiece(i, cur) {
-  const img = cur.el.querySelector('img');
-  return img.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(20%) scale(.7,.05)', opacity: 0 }], { duration: D(650), fill: 'forwards', easing: 'ease-in' })
-    .finished.then(() => { cur.el.remove(); cur.flag.remove(); });
+  const a = artOf(i);
+  const img = cur.el.querySelector('img.st');
+  const c = cleanUnder(i, cur.el);
+  cur.flag.remove();
+  cur.el.querySelectorAll('.pips').forEach((p) => p.remove());
+  return img.animate([{ transform: standMatrix(a, 1), opacity: 1 }, { transform: standMatrix(a, 0), opacity: 0.85 }], { duration: D(650), fill: 'forwards', easing: 'ease-in' })
+    .finished.then(() => c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: D(220), fill: 'forwards' }).finished).then(() => cur.el.remove());
 }
 /** 먼지·흙 연기 (칸 테두리에서 바깥으로 번진다) */
 function dust(i, n, dur) {
@@ -244,19 +271,11 @@ function setPawn(k, x, y, lift = 0) {
   el.style.zIndex = String(Math.round(y) + 1);
   el.querySelector('img').style.transform = `translate(-50%,${(-lift).toFixed(1)}px)`;
 }
-/** 칸에 서 있는 말 자리: 건물이 있으면 앞쪽 분면부터, 없으면 자기 분면 */
+/** 칸에 서 있는 말 자리: 사람마다 자기 분면 */
+const isBuilt = (s, tile) => !!pieces.get(tile) || !!(s && s.owners[tile]);
 function slotsFor(s, tile, seats) {
-  const built = !!pieces.get(tile) || !!(s && s.owners[tile]);
   const out = new Map();
-  if (!built) { seats.forEach((k) => out.set(k, HOME[k])); return out; }
-  const order = [2, 3, 0, 1];
-  // 이미 앞쪽이 집인 사람은 그대로, 나머지는 빈 앞쪽부터
-  const used = new Set();
-  const sorted = [...seats].sort((a, b) => (HOME[a] >= 2 ? 0 : 1) - (HOME[b] >= 2 ? 0 : 1) || a - b);
-  for (const k of sorted) {
-    const pref = HOME[k] >= 2 && !used.has(HOME[k]) ? HOME[k] : order.find((q) => !used.has(q));
-    used.add(pref); out.set(k, pref);
-  }
+  seats.forEach((k) => out.set(k, HOME[k]));
   return out;
 }
 function layoutPawns(s, animate = true) {
@@ -270,7 +289,7 @@ function layoutPawns(s, animate = true) {
   for (const [t, seats] of by) {
     const sl = slotsFor(s, t, seats);
     for (const k of seats) {
-      const [x, y] = quadPos(t, sl.get(k));
+      const [x, y] = quadPos(t, sl.get(k), isBuilt(s, t));
       const el = pawnEls[k];
       if (animate && view.pawnXY[k]) {
         el.style.transition = `left ${D(260)}ms ease, top ${D(260)}ms ease`;
@@ -303,10 +322,10 @@ async function movePawn(s, k, from, to, opt = {}) {
   if (opt.jump) steps.push(to);
   else if (opt.back) { let i = from; while (i !== to) { i = (i - 1 + N) % N; steps.push(i); } }
   else { let i = from; while (i !== to) { i = (i + 1) % N; steps.push(i); } }
-  let cur = view.pawnXY[k] ?? quadPos(from, q);
+  let cur = view.pawnXY[k] ?? quadPos(from, q, isBuilt(s, from));
   const per = opt.jump ? D(700) : D(Math.max(150, 300 - steps.length * 8));
   for (const st of steps) {
-    const target = quadPos(st, q);
+    const target = quadPos(st, q, isBuilt(s, st));
     const a = cur;
     const H = opt.jump ? 140 : 22;
     await animFrames(per, (u) => {
@@ -375,7 +394,7 @@ function showPurchase(s, plan) {
   const color = colorOf(plan.seat);
   const c = FX.cheerOf(s, plan);
   const card = FX.cardHtml(FX.cardInfo(pack, s, plan.tile), { banner: esc(FX.purchaseBanner(plan, s.players[plan.seat].name)), gold: true, closable: false });
-  dock.innerHTML = faceFix(FX.bubbleHtml(c.char, c.name, c.text, color), CHARS[plan.seat]) + card;
+  dock.innerHTML = (faceFix(FX.bubbleHtml(c.char, c.name, c.text, color), CHARS[plan.seat]) + card).replace(/🎉\s*/g, '');
 }
 function hideDock() { dock.innerHTML = ''; }
 function burst(s, plan) {
@@ -385,7 +404,7 @@ function burst(s, plan) {
   const sparks = FX.sparkSpecs(plan.seq + plan.tile, plan.level, color).map((p) =>
     `<i class="fx-spark ${p.shape}" style="--dx:${(p.dx * .55).toFixed(2)}cqw;--dy:${(p.dy * .55).toFixed(2)}cqw;--sz:${(p.size * .7).toFixed(2)}cqw;--r:${p.rot}deg;--t:${p.delay.toFixed(2)}s;--k:${p.color}"></i>`).join('');
   const lk = look(s, plan.tile);
-  const top = lk ? pieceBox(plan.tile, lk).ay : 80;
+  const top = lk && artOf(plan.tile) ? t.c[1] - artOf(plan.tile).y : 80;
   const lay = document.createElement('div');
   lay.className = `fx-layer buy lv${plan.level}`;
   lay.style.cssText = `--el:0s;animation-duration:${D(1000)}ms`;
@@ -553,9 +572,9 @@ async function loop() {
   }
 }
 function showWin(s) {
-  const reason = { bankrupt: '다른 사람이 모두 파산', monopoly: '같은 색 땅 3묶음', spots: '명소 6곳', turns: '정해진 턴이 끝나 재산이 가장 많음' }[s.winner.reason];
+  const reason = { bankrupt: '다른 사람이 모두 파산', monopoly: '같은 색 땅 3묶음', spots: `명소 ${R.WIN_SPOTS}곳`, turns: '정해진 턴이 끝나 재산이 가장 많음' }[s.winner.reason];
   const names = s.winner.seats.map((k) => s.players[k].name).join(', ');
-  $('win').innerHTML = `<div class="box"><h2>🎉 ${esc(names)}님 승리!</h2><p>${esc(reason)} · ${s.round}번째 턴</p><button class="primary" id="again">새 게임</button></div>`;
+  $('win').innerHTML = `<div class="box"><small>대 국 종 료</small><h2>${esc(names)}님 승리</h2><p>${esc(reason)} · ${s.round}번째 턴</p><button class="primary" id="again">새 게임</button></div>`;
   $('win').hidden = false;
   $('again').onclick = () => { $('win').hidden = true; newGame(); };
   $('act').innerHTML = '<p class="muted">판이 끝났어요.</p>';
@@ -588,12 +607,12 @@ async function runScene(name) {
   const pause = (ms) => sleep(D(ms));
   $('act').innerHTML = '<p class="muted">장면 보기 중… (메뉴에서 새 게임을 고르면 다시 시작해요)</p>';
   if (name === 'build') {
-    caption('<em>①</em> 주인 없는 땅은 판에 그려진 그대로 평평해요');
+    caption('<em>①</em> 주인 없는 땅은 칸 바닥에 그림이 평면으로 찍혀 있어요');
     await zoomTo(11); await pause(1600); await zoomOut();
-    caption('<em>②</em> 땅을 사면 땅 조각이 쑥 솟아올라요');
+    caption('<em>②</em> 땅을 사면 그 그림이 칸 앞쪽 바닥선을 축으로 일어서요');
     await rollTo(0, 8, [1, 2]); if (my !== gen) return;
     await go(0, { kind: 'buy', tile: 11 }, { type: 'buy', option: 'land' }); if (my !== gen) return;
-    const steps = ['<em>③</em> 투자 1단계: 주택', '<em>④</em> 투자 2단계: 아파트', '<em>⑤</em> 투자 3단계: 5성급 호텔', '<em>⑥</em> 엔진에는 한 단계 더: 랜드마크(호텔이 금빛으로)'];
+    const steps = ['<em>③</em> 투자 1단계: 주택', '<em>④</em> 투자 2단계: 아파트', '<em>⑤</em> 투자 3단계: 5성급 호텔', '<em>⑥</em> 마지막 단계: 랜드마크'];
     for (let k = 0; k < 4; k += 1) {
       caption(steps[k]); await pause(500);
       S.players[0].laps = Math.max(1, S.players[0].laps);
@@ -602,20 +621,20 @@ async function runScene(name) {
     }
     caption('끝! 메뉴에서 다른 장면이나 새 게임을 골라요', 4000);
   } else if (name === 'spot') {
-    caption('<em>①</em> 명소 장고항을 사면 등대 섬이 솟아올라요');
+    caption('<em>①</em> 명소 장고항을 사면 칸의 등대 그림이 일어서요');
     await rollTo(0, 8, [2, 3]); if (my !== gen) return;
     await go(0, { kind: 'buy', tile: 13 }, { type: 'buy', option: 'land' }); if (my !== gen) return;
-    caption('<em>②</em> 명소를 2곳 가지면 내 명소가 모두 한 단계 커져요 (통행료 = 명소 수 × 5만 원)');
+    caption('<em>②</em> 명소를 2곳 가지면 명소 표시가 한 칸 늘어요 (통행료 = 명소 수 × 5만 원)');
     await pause(400);
     await rollTo(0, 13, [1, 1]); if (my !== gen) return;
     S.again = false;
     await go(0, { kind: 'buy', tile: 15 }, { type: 'buy', option: 'land' }); if (my !== gen) return;
-    caption('<em>③</em> 3곳이면 축제 조명이 켜진 3단계 등대');
+    caption('<em>③</em> 3곳이면 명소 표시가 세 칸까지 차요');
     await pause(400);
     await rollTo(0, 7, [1, 2]); if (my !== gen) return;
     await go(0, { kind: 'buy', tile: 10 }, { type: 'buy', option: 'land' }); if (my !== gen) return;
     await zoomTo(13);
-    caption('지금은 등대 그림 한 벌만 있어서 모든 명소에 같은 그림을 써요', 5000);
+    caption('명소마다 그 칸에 그려져 있던 그림이 그대로 일어서요', 5000);
   } else if (name === 'four') {
     // 고대면에 주택을 미리 지어 두고 네 명이 차례로 들어온다
     S.owners[11] = { owner: 0, level: 1 };
@@ -631,7 +650,7 @@ async function runScene(name) {
       await zoomTo(11);
       await pause(300);
     }
-    caption('<em>②</em> 건물이 있는 칸에선 앞쪽 분면부터 서고, 뒤쪽 말은 건물 뒤에 서요 (호텔처럼 큰 건물엔 가려져요)', 6000);
+    caption('<em>②</em> 건물이 선 칸에서도 네 명이 각자 자기 분면에서 건물을 비켜 서요', 6000);
   }
   window.__dn.sceneDone = name;
   mode = keepMode;
@@ -652,7 +671,9 @@ $('scene').addEventListener('change', (e) => {
   if (v === 'new') newGame(); else if (v) runScene(v);
 });
 
-window.__dn = { errors, runScene, newGame, setSpeed: (v) => { speed = v; }, zoomTo, zoomOut, view, TILES };
+window.__dn = { errors, runScene, newGame, setSpeed: (v) => { speed = v; }, zoomTo, zoomOut, view, TILES,
+  // 검수용: 살 수 있는 칸을 모두 주인 있는 상태로 만들어 그림이 서는지 본다 (게임 규칙과 저장값은 건드리지 않음)
+  ownAll: async (lvl = 1) => { gen += 1; pack.tiles.forEach((t, i) => { if (t.kind === 'land' || t.kind === 'spot') S.owners[i] = { owner: i % 4, level: t.kind === 'land' ? lvl : 0 }; }); await syncPieces(S); layoutPawns(S, false); } };
 segOn($('modeSeg'), 'mode', mode); segOn($('speedSeg'), 'speed', [1, 2, 4].includes(speed) ? speed : -1);
 const scene = qs.get('scene');
 if (scene) runScene(scene); else newGame(qs.has('seed') ? Number(qs.get('seed')) : undefined);

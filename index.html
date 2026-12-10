@@ -5,13 +5,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>동네방네 당진편 · 살아 있는 판 (시연판)</title>
 <meta name="robots" content="noindex">
-<link rel="preload" href="img/board.webp" as="image">
+<meta name="theme-color" content="#111013">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap">
+<link rel="preload" href="img/base.webp" as="image">
 <link rel="stylesheet" href="repo.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header id="top">
-  <h1>동네방네 <span>당진편</span> <small>살아 있는 판</small></h1>
+  <h1><span class="t">동네방네</span><span class="sub">당진편 · 살아 있는 판</span></h1>
   <div class="ctrl">
     <div class="seg" id="modeSeg" role="group" aria-label="진행 방식">
       <button data-mode="auto" class="on">자동 진행</button>
@@ -23,19 +27,19 @@
       <button data-speed="4">4×</button>
     </div>
     <select id="scene" aria-label="장면 보기">
-      <option value="">장면 바로 보기…</option>
-      <option value="build">땅 사고 투자 3단계 (고대면)</option>
-      <option value="spot">명소 3단계 (장고항)</option>
-      <option value="four">4명이 한 칸에</option>
+      <option value="">장면 바로 보기</option>
+      <option value="build">땅 사고 투자하기 (고대면)</option>
+      <option value="spot">명소 사기 (장고항)</option>
+      <option value="four">네 명이 한 칸에</option>
       <option value="new">새 게임</option>
     </select>
   </div>
-  <div class="tag">개발 중 · 시연용 화면</div>
+  <div class="tag">시연판</div>
 </header>
 <main id="main">
   <section id="stage" aria-label="게임 판">
     <div id="world">
-      <img class="base" src="img/board.webp" alt="동네방네 당진편 판" width="2048" height="2048" decoding="async">
+      <img class="base" src="img/base.webp" alt="동네방네 당진편 판" width="2048" height="2048" decoding="async">
       <svg id="marks" viewBox="0 0 2048 2048" aria-hidden="true"></svg>
       <div id="ents"></div>
       <div id="fxl"></div>
@@ -44,14 +48,18 @@
     <div id="dock"></div>
   </section>
   <aside id="side">
+    <h2 class="sec">객 주 명 부</h2>
     <div id="players"></div>
+    <h2 class="sec">이 번 차 례</h2>
     <div id="turn"></div>
     <div id="act"></div>
+    <h2 class="sec">장 부</h2>
     <ol id="log" aria-live="polite"></ol>
   </aside>
 </main>
 <div id="win" hidden></div>
 <script src="geo.js"></script>
+<script src="art.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
 </body>
