@@ -118,6 +118,7 @@ function stageOf(i, lk) {
   return box ? { src: `img/t/${lk.stage}-${i}.webp`, box } : { src: `img/t/o${i}.webp`, box: null };
 }
 const frontY = (i) => Math.max(...TILES[i].q.map((p) => p[1]));
+const backY = (i) => Math.min(...TILES[i].q.map((p) => p[1]));
 /** 일어서는 정도 k(0 평면 ~ 1 선 모습)를 판 기울기에 맞춘 변환으로: 바닥선은 그대로 두고 세로만 접었다 편다 */
 function standMatrix(a, k) {
   const s = a.s + (1 - a.s) * k;
@@ -148,7 +149,7 @@ async function syncPieces(s, how = {}) {
     const el = document.createElement('div');
     el.className = 'piece' + (lk.lm ? ' lm' : '');
     el.dataset.tile = String(i);
-    el.style.cssText = `left:${a.x}px;top:${a.y}px;width:${a.w}px;height:${a.h}px;z-index:${Math.round(frontY(i))}`;
+    el.style.cssText = `left:${a.x}px;top:${a.y}px;width:${a.w}px;height:${a.h}px;z-index:${Math.round(backY(i)) - 2}`; // 칸 그림은 그 칸에 선 말보다 아래
     el.innerHTML = pieceHtml(i, lk);
     const fl = document.createElement('div'); fl.innerHTML = flagHtml(i, lk.owner); const flag = fl.firstChild;
     ents.appendChild(el); ents.appendChild(flag);
