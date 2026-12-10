@@ -71,10 +71,12 @@ function camApply(ms = 0) {
   let cx = VB.x + VB.w / 2, cy = VB.y + VB.h / 2, sc = s, fy = 0.5;
   if (camZ) {
     const small = W < 700;
-    sc = s * (small ? 3.4 : 3.0);
-    [cx, cy] = TILES[camZ.tile].c;
-    cy -= 30;
-    fy = small ? 0.34 : 0.36;
+    sc = s * (camZ.k ?? (small ? 3.4 : 3.0));
+    if (camZ.pt) { [cx, cy] = camZ.pt; fy = small ? 0.42 : 0.46; } else {
+      [cx, cy] = TILES[camZ.tile].c;
+      cy -= 30;
+      fy = small ? 0.34 : 0.36;
+    }
   }
   world.style.transition = ms ? `transform ${ms}ms cubic-bezier(.45,.05,.25,1)` : 'none';
   world.style.transform = `translate(${(W / 2 - cx * sc).toFixed(1)}px,${(H * fy - cy * sc).toFixed(1)}px) scale(${sc.toFixed(4)})`;
@@ -342,6 +344,160 @@ async function movePawn(s, k, from, to, opt = {}) {
   await sleep(D(120));
 }
 
+// ---------------------------------------------------------------- 도착 연출: 지도 구역 → 칸 (규칙 계산은 기다리기만 하고 건드리지 않는다)
+const REGIONS = window.REGIONS || {};
+const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fxl = $('fxl');
+/** 판 그림 일부를 오려 낸 조각 (지도 구역·빈 칸을 솟게 할 때 쓴다) */
+function baseCut(x0, y0, w, h, clip) {
+  const el = document.createElement('div');
+  el.className = 'cut';
+  el.style.cssText = `left:${x0.toFixed(1)}px;top:${y0.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;background-position:${(-x0).toFixed(1)}px ${(-y0).toFixed(1)}px;clip-path:${clip}`;
+  return el;
+}
+function mapHighlight(reg) {
+  const [x, y] = reg.c, r = reg.r;
+  const g = document.createElement('div');
+  g.className = 'mapfx';
+  g.innerHTML = `<svg viewBox="0 0 2048 2048" aria-hidden="true"><defs><filter id="mglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter></defs>
+    <path class="mdim" fill-rule="evenodd" d="M0 0H2048V2048H0Z M${x - r * 1.25} ${y}a${r * 1.25} ${r * 1.18} 0 1 0 ${r * 2.5} 0a${r * 1.25} ${r * 1.18} 0 1 0 ${-r * 2.5} 0Z"/>
+    <ellipse class="mglow" cx="${x}" cy="${y}" rx="${r * 1.25}" ry="${r * 1.18}" filter="url(#mglow)"/>
+    <ellipse class="mring" cx="${x}" cy="${y}" rx="${r * 1.25}" ry="${r * 1.18}"/>
+    <ellipse class="mring2" cx="${x}" cy="${y}" rx="${r * 1.36}" ry="${r * 1.29}"/></svg>`;
+  const R = r * 1.12;
+  const shadow = document.createElement('div');
+  shadow.className = 'mshadow';
+  shadow.style.cssText = `left:${(x - R).toFixed(1)}px;top:${(y - R * 0.95).toFixed(1)}px;width:${(2 * R).toFixed(1)}px;height:${(1.9 * R).toFixed(1)}px`;
+  const cut = baseCut(x - R, y - R, 2 * R, 2 * R, 'ellipse(50% 47% at 50% 50%)');
+  cut.classList.add('mpop');
+  cut.style.transformOrigin = '50% 100%';
+  const lab = document.createElement('div');
+  lab.className = 'mlabel';
+  lab.style.cssText = `left:${x}px;top:${(y - R * 1.15).toFixed(1)}px`;
+  lab.textContent = (reg.name || '').replace(/\(.*\)/, '');
+  g.append(shadow, cut, lab);
+  fxl.appendChild(g);
+  return { g, cut, shadow, lab, R };
+}
+async function arriveFx(s, tile) {
+  const reg = REGIONS[String(tile)];
+  const reduce = reduceMotion();
+  const small = stage.clientWidth < 700;
+  let hl = null;
+  if (reg) {
+    if (!reduce && speed < 4) { camZ = { pt: reg.c, k: small ? 2.5 : 2.2 }; camApply(D(480)); await sleep(D(480)); }
+    hl = mapHighlight(reg);
+    hl.g.animate([{ opacity: 0 }, { opacity: 1 }], { duration: D(reduce ? 120 : 200), fill: 'backwards' });
+    if (!reduce) {
+      const up = -hl.R * 0.22;
+      hl.cut.animate([
+        { transform: 'translateY(0) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))' },
+        { transform: `translateY(${(up * 1.5).toFixed(1)}px) scale(1.2)`, filter: 'drop-shadow(0 22px 14px rgba(0,0,0,.55))', offset: 0.5 },
+        { transform: `translateY(${(up * 0.8).toFixed(1)}px) scale(1.1)`, offset: 0.75 },
+        { transform: `translateY(${up.toFixed(1)}px) scale(1.13)`, filter: 'drop-shadow(0 16px 10px rgba(0,0,0,.5))' },
+      ], { duration: D(560), easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'forwards' });
+      hl.shadow.animate([{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: D(460), fill: 'forwards' });
+      hl.lab.animate([{ opacity: 0, transform: 'translate(-50%,-60%)' }, { opacity: 1, transform: 'translate(-50%,-100%)' }], { duration: D(380), delay: D(200), fill: 'both' });
+    }
+    await sleep(D(reduce ? 260 : 640));
+    if (!reduce && speed < 4) {
+      hl.cut.animate([{ transform: `translateY(${(-hl.R * 0.22).toFixed(1)}px) scale(1.13)` }, { transform: 'none' }], { duration: D(260), fill: 'forwards', easing: 'ease-in' });
+    }
+  }
+  if (!reduce) await zoomTo(tile);
+  if (hl) { const g = hl.g; g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: D(260), fill: 'forwards' }).finished.then(() => g.remove()); }
+  await tilePop(tile, reduce);
+}
+/** 도착한 칸이 톡 솟았다가 통통 자리 잡는다 */
+async function tilePop(i, reduce) {
+  const t = TILES[i];
+  const dur = D(reduce ? 200 : 540);
+  const glow = document.createElement('div');
+  glow.className = 'tfx';
+  glow.innerHTML = `<svg viewBox="0 0 2048 2048" aria-hidden="true"><polygon class="tring" points="${quadPts(i, 10)}"/></svg>`;
+  fxl.appendChild(glow);
+  glow.animate([{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: dur * 1.6, fill: 'forwards' }).finished.then(() => glow.remove());
+  if (reduce) { await sleep(dur); return; }
+  const cur = pieces.get(i);
+  const corner = cornerEls.get(i);
+  const bounce = (lift) => [
+    { translate: '0 0', scale: '1' },
+    { translate: `0 ${-lift}px`, scale: '1.12', offset: 0.42 },
+    { translate: `0 ${(lift * 0.12).toFixed(1)}px`, scale: '.97', offset: 0.7 },
+    { translate: `0 ${(-lift * 0.15).toFixed(1)}px`, scale: '1.02', offset: 0.86 },
+    { translate: '0 0', scale: '1' },
+  ];
+  if (cur) {
+    await cur.el.animate(bounce(14), { duration: dur, easing: 'cubic-bezier(.3,.7,.3,1)' }).finished;
+    return;
+  }
+  const xs = t.q.map((p) => p[0]), ys = t.q.map((p) => p[1]);
+  const pad = 14, x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) - x0 + pad, h = Math.max(...ys) - y0 + pad + 10;
+  const poly = t.q.map(([x, y]) => { const dx = x - t.c[0], dy = y - t.c[1], l = Math.hypot(dx, dy); return `${(x + dx / l * 9 - x0).toFixed(1)}px ${(y + dy / l * 9 + 6 - y0).toFixed(1)}px`; }).join(',');
+  const cut = baseCut(x0, y0, w, h, `polygon(${poly})`);
+  cut.style.zIndex = String(Math.round(Math.min(...ys)) - 1);
+  cut.style.transformOrigin = '50% 85%';
+  const holder = document.createElement('div'); holder.className = 'tpop'; holder.style.zIndex = cut.style.zIndex;
+  holder.appendChild(cut);
+  if (corner) holder.appendChild(corner.cloneNode(true)).style.cssText += ';position:absolute';
+  ents.appendChild(holder);
+  if (corner) corner.style.visibility = 'hidden';
+  const kids = [...holder.children];
+  await Promise.all(kids.map((k) => k.animate(bounce(12), { duration: dur, easing: 'cubic-bezier(.3,.7,.3,1)' }).finished));
+  holder.remove();
+  if (corner) corner.style.visibility = '';
+}
+
+// ---------------------------------------------------------------- 네 귀퉁이 칸 (그림이 들어오기 전까지 금선 문양)
+const CORNERS = { 0: ['출발', '월급 받는 곳'], 8: ['무인도', '난지도'], 16: ['축제', '기지시줄다리기'], 24: ['여행', '서해대교'] };
+const cornerEls = new Map();
+function makeCorners() {
+  for (const [k, [name, sub]] of Object.entries(CORNERS)) {
+    const i = Number(k), t = TILES[i];
+    const img = ART.corners && ART.corners[k];
+    const el = document.createElement('div');
+    el.className = 'corner' + (img ? ' art' : '');
+    el.dataset.tile = k;
+    el.style.cssText = `left:${t.c[0]}px;top:${t.c[1]}px;width:${t.w.toFixed(1)}px;height:${t.d.toFixed(1)}px;transform:translate(-50%,-50%) rotate(${(t.ang * 180 / Math.PI).toFixed(2)}deg);z-index:${Math.round(backY(i))}`;
+    el.innerHTML = img ? '' : `<i class="c1"></i><i class="c2"></i><b>${esc(name)}</b><small>${esc(sub)}</small>`;
+    $('corners').appendChild(el);
+    cornerEls.set(i, el);
+  }
+}
+
+// ---------------------------------------------------------------- 땅 문서 + 계약 완료 도장 (산 뒤에 칸 그림이 일어선다)
+async function deedFx(s, plan, prev) {
+  const t = pack.tiles[plan.tile];
+  const p = s.players[plan.seat];
+  const paid = Math.max(0, prev.players[plan.seat].cash - p.cash);
+  const reduce = reduceMotion();
+  const d = document.createElement('div');
+  d.className = 'deed';
+  d.innerHTML = `<div class="paper"><small class="hd">토 지 문 서</small><h3>${esc(t.name)}</h3>
+    <dl><div><dt>값</dt><dd>${won(paid || t.price || 0)}</dd></div><div><dt>산 사람</dt><dd>${esc(p.name)} · ${esc(charById(CHARS[plan.seat])?.name ?? '')}</dd></div><div><dt>때</dt><dd>${s.round}번째 턴</dd></div></dl>
+    <p class="foot">위 땅을 사고팔기로 서로 약속함</p>
+    <span class="bleed"></span><span class="seal"><em>계약</em><em>완료</em></span></div>`;
+  stage.appendChild(d);
+  const paper = d.querySelector('.paper'), seal = d.querySelector('.seal'), bleed = d.querySelector('.bleed');
+  const f = (ms) => D(reduce ? Math.min(ms, 160) : ms);
+  paper.animate([{ opacity: 0, transform: 'translateY(18px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: f(260), fill: 'backwards', easing: 'ease-out' });
+  await sleep(f(300));
+  if (reduce) { seal.style.opacity = '1'; bleed.style.opacity = '.32'; }
+  else {
+    await seal.animate([
+      { opacity: 0, transform: 'rotate(-12deg) translateY(-90px) scale(2.4)' },
+      { opacity: 1, transform: 'rotate(-8deg) scale(.9)', offset: 0.82 },
+      { opacity: 1, transform: 'rotate(-8deg) scale(1)' },
+    ], { duration: f(240), easing: 'cubic-bezier(.6,0,.9,.6)', fill: 'forwards' }).finished;
+    paper.animate([{ transform: 'none' }, { transform: 'translate(-4px,3px) rotate(-.4deg)' }, { transform: 'translate(3px,-2px) rotate(.3deg)' }, { transform: 'translate(-1px,1px)' }, { transform: 'none' }], { duration: f(260) });
+    stage.animate([{ transform: 'none' }, { transform: 'translate(-2px,2px)' }, { transform: 'none' }], { duration: f(160) });
+    bleed.animate([{ opacity: 0, transform: 'rotate(-8deg) scale(.7)' }, { opacity: 0.34, transform: 'rotate(-8deg) scale(1.12)' }], { duration: f(520), fill: 'forwards', easing: 'ease-out' });
+  }
+  await sleep(f(720));
+  await d.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(40px) scale(.6)' }], { duration: f(320), fill: 'forwards', easing: 'ease-in' }).finished;
+  d.remove();
+}
+
 // ---------------------------------------------------------------- 옆 패널
 function playersHtml(s) {
   return s.players.map((p, k) => {
@@ -438,6 +594,7 @@ async function apply(actor, action, myGen) {
 async function playEvents(prev, next, myGen) {
   const evs = next.events;
   const plan = FX.planFx(pack, next, evs);
+  const lastMove = [...evs].reverse().find((x) => x.type === 'move');
   const how = {};
   for (const e of evs) {
     if (myGen !== gen) return;
@@ -452,6 +609,7 @@ async function playEvents(prev, next, myGen) {
       }
       case 'move':
         await movePawn(next, e.seat, view.pos[e.seat], e.to, { back: e.back, jump: e.jump });
+        if (e === lastMove && myGen === gen) await arriveFx(next, e.to);
         break;
       case 'salary': renderSide(next); delta(e.seat, e.amount); break;
       case 'toll': renderSide(next); delta(e.seat, -e.amount); delta(e.owner, e.amount); caption(`${esc(next.players[e.seat].name)} → ${esc(next.players[e.owner].name)} 통행료 <em>${won(e.amount)}</em>`, D(1400)); await sleep(D(500)); break;
@@ -487,11 +645,15 @@ async function playEvents(prev, next, myGen) {
   if (plan && plan.kind === 'purchase') {
     pulseTile = null;
     await zoomTo(plan.tile);
+    const isDeal = plan.how === 'buy' || plan.how === 'trade';
+    if (isDeal) await deedFx(next, plan, prev);
+    if (myGen !== gen) return;
     const lay = burst(next, plan);
+    if (isDeal) lay.classList.add('deal');
     showPurchase(next, plan);
     renderSide(next);
     delta(plan.seat, next.players[plan.seat].cash - prev.players[plan.seat].cash);
-    if (plan.level >= 2 && speed < 4) stage.animate([{ transform: 'none' }, { transform: 'translate(-3px,2px)' }, { transform: 'translate(3px,-2px)' }, { transform: 'none' }], { duration: 260, iterations: 2 });
+    if (plan.level >= 2 && speed < 4 && !reduceMotion()) stage.animate([{ transform: 'none' }, { transform: 'translate(-3px,2px)' }, { transform: 'translate(3px,-2px)' }, { transform: 'none' }], { duration: 260, iterations: 2 });
     await syncPieces(next, how);
     layoutPawns(next, true);
     await sleep(D(Math.max(600, FX.purchaseMs(plan.level) - 900)));
@@ -636,6 +798,10 @@ async function runScene(name) {
     await go(0, { kind: 'buy', tile: 10 }, { type: 'buy', option: 'land' }); if (my !== gen) return;
     await zoomTo(13);
     caption('명소마다 그 칸에 그려져 있던 그림이 그대로 일어서요', 5000);
+  } else if (name === 'corner') {
+    caption('<em>①</em> 귀퉁이 칸 축제에 도착하면 지도의 기지시 줄다리기 자리가 먼저 빛나요');
+    await rollTo(0, 13, [1, 2]); if (my !== gen) return;
+    await pause(800);
   } else if (name === 'four') {
     // 고대면에 주택을 미리 지어 두고 네 명이 차례로 들어온다
     S.owners[11] = { owner: 0, level: 1 };
@@ -675,6 +841,7 @@ $('scene').addEventListener('change', (e) => {
 window.__dn = { errors, runScene, newGame, setSpeed: (v) => { speed = v; }, zoomTo, zoomOut, view, TILES,
   // 검수용: 살 수 있는 칸을 모두 주인 있는 상태로 만들어 그림이 서는지 본다 (게임 규칙과 저장값은 건드리지 않음)
   ownAll: async (lvl = 1) => { gen += 1; pack.tiles.forEach((t, i) => { if (t.kind === 'land' || t.kind === 'spot') S.owners[i] = { owner: i % 4, level: t.kind === 'land' ? lvl : 0 }; }); await syncPieces(S); layoutPawns(S, false); } };
+makeCorners();
 segOn($('modeSeg'), 'mode', mode); segOn($('speedSeg'), 'speed', [1, 2, 4].includes(speed) ? speed : -1);
 const scene = qs.get('scene');
 if (scene) runScene(scene); else newGame(qs.has('seed') ? Number(qs.get('seed')) : undefined);

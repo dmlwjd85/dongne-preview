@@ -31,6 +31,7 @@
       <option value="build">땅 사고 투자하기 (고대면)</option>
       <option value="spot">명소 사기 (장고항)</option>
       <option value="four">네 명이 한 칸에</option>
+      <option value="corner">귀퉁이 칸 도착 (축제)</option>
       <option value="new">새 게임</option>
     </select>
   </div>
@@ -40,6 +41,7 @@
   <section id="stage" aria-label="게임 판">
     <div id="world">
       <img class="base" src="img/base.webp" alt="동네방네 당진편 판" width="2048" height="2048" decoding="async">
+      <div id="corners"></div>
       <svg id="marks" viewBox="0 0 2048 2048" aria-hidden="true"></svg>
       <div id="ents"></div>
       <div id="fxl"></div>
@@ -60,6 +62,7 @@
 <div id="win" hidden></div>
 <script src="geo.js"></script>
 <script src="art.js"></script>
+<script src="regions.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
 </body>
